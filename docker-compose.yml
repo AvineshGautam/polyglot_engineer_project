@@ -1,0 +1,107 @@
+services:
+  db:
+    image: postgres:15-alpine
+    container_name: ai_support_db
+    restart: unless-stopped
+
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-ai_support_portal}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres_dev_password_123}
+
+    ports:
+      - "5432:5432"
+
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d ai_support_portal"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+    networks:
+      - ai_support_network
+
+  localstack:
+    image: localstack/localstack:latest
+    container_name: ai_support_localstack
+    restart: unless-stopped
+
+    ports:
+      - "4566:4566"
+
+    environment:
+      SERVICES: s3,bedrock
+      AWS_DEFAULT_REGION: us-east-1
+
+    volumes:
+      - localstack_data:/var/lib/localstack
+      - /var/run/docker.sock:/var/run/docker.sock
+
+    networks:
+      - ai_support_network
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+
+    container_name: ai_support_backend
+    restart: unless-stopped
+
+    volumes:
+      - ./backend:/app
+
+    ports:
+      - "8000:8000"
+
+    env_file:
+      - .env
+
+    environment:
+      POSTGRES_HOST: db
+      POSTGRES_PORT: 5432
+      AWS_ENDPOINT_URL: http://localstack:4566
+
+    depends_on:
+      db:
+        condition: service_healthy
+      localstack:
+        condition: service_started
+
+    networks:
+      - ai_support_network
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+
+    container_name: ai_support_frontend
+    restart: unless-stopped
+
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+
+    ports:
+      - "3000:3000"
+
+    environment:
+      VITE_API_URL: http://localhost:8000/api/v1
+
+    depends_on:
+      - backend
+
+    networks:
+      - ai_support_network
+
+volumes:
+  pgdata:
+  localstack_data:
+
+networks:
+  ai_support_network:
+    driver: bridge
